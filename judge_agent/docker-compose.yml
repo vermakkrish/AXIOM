@@ -1,0 +1,24 @@
+version: "3.9"
+
+services:
+  judge-agent:
+    build: .
+    container_name: axiom-judge-agent
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - AXIOM_PLATFORM_API_KEY=${AXIOM_PLATFORM_API_KEY}
+      - GEMINI__MODEL=${GEMINI__MODEL:-gemini-3.5-flash-lite}
+      - DEMO_MODE=${DEMO_MODE:-false}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/api/v1/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

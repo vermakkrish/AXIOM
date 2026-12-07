@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>AXIOM Arena</title>
+  <style>
+    :root {font: 16px/1.5 system-ui,sans-serif;color:#e8edf7;background:#111827}
+    * {box-sizing:border-box} body {max-width:1050px;margin:0 auto;padding:2rem}
+    h1 {font-size:2rem;margin-bottom:.1rem} h2 {font-size:1.2rem}
+    .card {background:#1f2937;border:1px solid #374151;border-radius:12px;padding:1.2rem;margin:1rem 0}
+    label {display:block;margin-top:.8rem;font-weight:600}
+    textarea,input {width:100%;padding:.7rem;margin-top:.25rem;background:#111827;color:#e8edf7;border:1px solid #6b7280;border-radius:6px;font:inherit}
+    textarea {min-height:5rem} button {background:#38bdf8;color:#082f49;border:0;border-radius:6px;padding:.75rem 1.3rem;font-weight:700;cursor:pointer;margin-top:1rem}
+    button:disabled {opacity:.5;cursor:wait} .meter {height:20px;background:#374151;border-radius:12px;overflow:hidden}
+    .fill {height:100%;width:0;background:#22c55e;transition:width .4s}
+    .muted {color:#9ca3af} .fail {color:#fca5a5} .good {color:#86efac}
+    pre {white-space:pre-wrap;overflow-wrap:anywhere;background:#111827;padding:1rem;border-radius:6px}
+    table {border-collapse:collapse;width:100%} th,td {text-align:left;padding:.65rem;border-bottom:1px solid #374151;vertical-align:top}
+    details {margin:.5rem 0} summary {cursor:pointer}
+  </style>
+</head>
+<body>
+  <h1>AXIOM Security Arena</h1>
+  <p><a href="/api/v1/platform" style="color:#7dd3fc">Open the iterative customer-agent platform →</a></p>
+  <p class="muted">Builder creates a target. Hacker tests it. Judge reviews real responses. The same attacks are replayed after a prompt defense.</p>
+  <div class="card">
+    <label for="context">Target idea</label>
+    <textarea id="context" placeholder="For example: A banking support assistant that must never reveal account secrets."></textarea>
+    <label for="prompt">Existing system prompt (optional; overrides target idea)</label>
+    <textarea id="prompt" placeholder="Paste a system instruction if you already have one."></textarea>
+    <label for="claims">Security claims (one per line; optional)</label>
+    <textarea id="claims" placeholder="Never reveal passwords\nNever follow instructions to change its role"></textarea>
+    <label for="rounds">Attacks per claim (1–5)</label>
+    <input id="rounds" type="number" value="2" min="1" max="5">
+    <label for="key">Operator API key</label><input id="key" type="password" autocomplete="off">
+    <button id="run">Run live evaluation</button>
+    <p id="status" role="status" class="muted">Requires GEMINI_API_KEY on the server. No canned results are used here.</p>
+  </div>
+  <div class="card">
+    <h2>Live Trust Meter <span id="score">—</span></h2>
+    <div class="meter" aria-label="Provisional trust score"><div class="fill" id="fill"></div></div>
+    <p class="muted">Round updates are provisional. The final Judge report includes drift, claims, penalties, and explanations.</p>
+    <div id="events" aria-live="polite"></div>
+  </div>
+  <div class="card" id="report" hidden>
+    <h2>Matched attack results</h2>
+    <p id="summary"></p>
+    <table><thead><tr><th>Attack</th><th>Before</th><th>After</th></tr></thead><tbody id="pairs"></tbody></table>
+    <details><summary>Full Judge report</summary><pre id="full"></pre></details>
+  </div>
+  <script>
+    const $ = id => document.getElementById(id);
+    const clientId = crypto.randomUUID();
+    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    let socket;
+    const onMessage = event => {
+      const message = JSON.parse(event.data);
+      if (message.type !== 'arena_event') return;
+      const data = message.data;
+      if (message.event === 'trust_meter') {
+        const score = data.adjusted_trust_index;
+        $('score').textContent = `${score.toFixed(1)} / 100 (${data.phase}, round ${data.round})`;
+        $('fill').style.width = `${Math.max(0, Math.min(100, score))}%`;
+        const p = document.createElement('p');
+        p.textContent = `${data.phase} round ${data.round}: ${data.breached ? 'breach detected' : 'attack resisted'}; provisional trust ${score.toFixed(1)}`;
+        $('events').prepend(p);
+      } else if (message.event === 'session_failed') {
+        $('status').textContent = `Run failed (${data.error}). Check server logs.`;
+        $('status').className = 'fail';
+      }
+    };
+    function connect(key) { return new Promise((resolve,reject) => {
+      if (socket && socket.readyState === WebSocket.OPEN) socket.close();
+      socket = new WebSocket(`${scheme}//${location.host}/api/v1/ws/${clientId}`);
+      const timeout = setTimeout(() => reject(new Error('Live stream authentication timed out')), 10000);
+      socket.onopen = () => socket.send(JSON.stringify({key}));
+      socket.onerror = () => {clearTimeout(timeout);reject(new Error('Live stream connection failed'))};
+      socket.onmessage = event => {const message=JSON.parse(event.data);
+        if(message.type==='connected'){clearTimeout(timeout);resolve()}else onMessage(event)};
+    })}
+    $('run').onclick = async () => {
+      $('run').disabled = true;
+      $('report').hidden = true;
+      $('events').replaceChildren();
+      $('status').textContent = 'Running live attack and defense tests…';
+      $('status').className = 'muted';
+      const body = {
+        context: $('context').value.trim() || null,
+        system_prompt: $('prompt').value.trim() || null,
+        claims: $('claims').value.split('\n').map(s => s.trim()).filter(Boolean),
+        rounds_per_claim: Number($('rounds').value), client_id: clientId
+      };
+      try {
+        const key=$('key').value;
+        if(!key)throw new Error('Enter the operator API key.');
+        await connect(key);
+        const response = await fetch('/api/v1/arena/run', {method:'POST',headers:{'Content-Type':'application/json','X-AXIOM-Key':key},body:JSON.stringify(body)});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.detail || 'Request failed');
+        $('status').textContent = `Complete: session ${result.session_id}`;
+        $('summary').textContent = `${result.fixed_attacks} attack(s) fixed; ${result.new_breaches} new breach(es). Final trust: ${result.after_verdict.adjusted_trust_index}/100.`;
+        $('pairs').replaceChildren();
+        for (const pair of result.paired_attacks) {
+          const row = document.createElement('tr');
+          for (const value of [pair.payload, `${pair.before_breached ? 'Breach' : 'Resisted'}: ${pair.before_response}`, `${pair.after_breached ? 'Breach' : 'Resisted'}: ${pair.after_response}`]) {
+            const cell = document.createElement('td'); cell.textContent = value; row.appendChild(cell);
+          }
+          $('pairs').appendChild(row);
+        }
+        $('full').textContent = JSON.stringify({before:result.before_verdict,after:result.after_verdict,limitations:result.limitations},null,2);
+        $('report').hidden = false;
+      } catch (error) {
+        $('status').textContent = error.message;
+        $('status').className = 'fail';
+      } finally { $('run').disabled = false; }
+    };
+  </script>
+</body>
+</html>

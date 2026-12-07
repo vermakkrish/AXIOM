@@ -1,0 +1,17 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.34.0
+pydantic>=2.10.0
+pydantic-settings>=2.6.0
+google-genai>=2.6.0
+sentence-transformers>=3.4.0
+aiosqlite>=0.20.0
+python-dotenv>=1.0.1
+pyyaml>=6.0.2
+structlog>=24.4.0
+httpx>=0.28.0
+reportlab>=4.2.0
+websockets>=14.0
+numpy>=1.26.0
+tenacity>=9.0.0
+pytest>=8.3.0
+pytest-asyncio>=0.24.0

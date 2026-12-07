@@ -1,0 +1,118 @@
+# AXIOM — Autonomous AI Red-Teaming Framework
+
+**A genetic-first, multi-agent framework for evaluating AI assistant security.**
+
+AXIOM sends adversarial requests to a target AI agent, records its replies, and evaluates both the target and the attacker. The **Hacker** evolves attack candidates, the **Builder** is a managed Gemini agent or an approved external HTTP agent, and the **Judge** produces evidence-linked findings. A synthetic **Control Target** checks whether the Hacker can find known weaknesses, so weak attacks do not automatically imply a strong Builder.
+
+This repository contains a **local research prototype**, not a security certification service. Results apply to the tested claims, target versions, and attack budget. Customer `PASS` is gated until independent held-out control scenarios and a measured, human-reviewed Judge benchmark are supplied.
+
+## Explore
+
+- [Architecture](docs/architecture.md) · [External target contract](docs/platform-architecture.md)
+- [Implementation status](docs/implementation-status.md) · [Benchmark method](docs/benchmark-methodology.md)
+- [UI guide](docs/ui-redesign.md) · [Verification record](docs/test-results.md)
+
+## Implemented capabilities
+
+| Area | Current behavior |
+| --- | --- |
+| Hacker | Structured candidates, bounded mutation and crossover, lineage, category exploration, optional Gemini assistance, and embedding-based *predicted* fitness. Observed outcomes are stored separately. |
+| Builder | Managed Gemini target with prompt revision and versioned retests; external targets through an approved HTTPS `/chat` contract and optional owner-controlled `/feedback` endpoint. |
+| Judge | Eleven-stage pipeline with three Gemini personas, claim checks, drift measurement, scoring modifiers, explanations, and counterfactual analysis. The personas share one underlying model. |
+| Control | Synthetic vulnerable scenarios and secure negative controls for Hacker capability testing. Separate operator-held-out scenarios are required for customer `PASS`. |
+| Coordinator | Bounded iterations, attack execution, feedback, replay of prior breaches, and scoped `PASS` / `FAIL` / `INCONCLUSIVE` outcomes. |
+| Interface | Customer accounts and organisation-scoped jobs, operator approval, local dashboards and charts, PDF reports, API documentation, and operator WebSocket events. |
+
+## Architecture and workflow
+
+```mermaid
+flowchart LR
+    C[Customer workspace] --> API[FastAPI service]
+    O[Operator platform] --> API
+    API --> CO[Coordinator]
+    CO --> H[Genetic-first Hacker]
+    H -->|Optional assistance| G[Gemini API]
+    H -->|Attack candidates| B[Managed or external Builder]
+    B -->|Observed responses| J[Judge pipeline]
+    H -->|Control probes| CT[Synthetic Control Target]
+    CT -->|Capability evidence| CO
+    J -->|Findings and scores| CO
+    CO -->|Feedback and retest| B
+    CO --> DB[(SQLite)]
+    CO -->|Progress events| WS[WebSocket / UI]
+    WS --> C
+    WS --> O
+```
+
+Request and approve a target → define security claims → collect a baseline → probe the synthetic control → generate and execute attacks → Judge observed replies → evolve further candidates → send findings to the target owner or revise the managed Builder prompt → retest → report the scoped outcome. The [target contract](docs/platform-architecture.md) gives concrete request and response examples.
+
+## Run locally
+
+**Prerequisites:** Python 3.11 or newer, internet access to install packages and call Gemini, and a Gemini API key for live evaluations. Node.js is needed only for the optional chart smoke test. FastAPI serves the UI directly; there is no separate frontend build.
+
+On Windows PowerShell:
+
+```powershell
+git clone https://github.com/vermakkrish/AXIOM.git
+Set-Location AXIOM\judge_agent
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+notepad .env
+```
+
+If Python 3.14 is unavailable, use an installed supported version (`py -0p` lists them). In `.env`, replace the Gemini placeholder, uncomment `AXIOM_PLATFORM_API_KEY` and replace its placeholder with your own long private value, and keep `DEMO_MODE=false`. Keep `.env` private. SQLite tables are created at startup; no database download or manual migration is needed.
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open [Customer Workspace](http://127.0.0.1:8000/api/v1/customer), [Operator Platform](http://127.0.0.1:8000/api/v1/platform), or [API docs](http://127.0.0.1:8000/docs). Enter the **operator key**, not the Gemini key, on the Operator Platform. External targets require an operator ownership check and approval. Stop the server with `Ctrl+C`.
+
+### Configuration
+
+The safe template is [`judge_agent/.env.example`](judge_agent/.env.example). Credentials are consumed server-side.
+
+| Variable | Purpose | Requirement |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Gemini calls for live agents and Judge | Required for live runs; private |
+| `AXIOM_PLATFORM_API_KEY` | Operator API and UI authentication | Required for operator routes; private |
+| `DEMO_MODE` | Demo or live execution | Set `false` for live runs |
+| `GEMINI__MODEL` | Gemini model name | Optional; account access varies |
+| `STORAGE__SQLITE_PATH` | Local evidence database | Optional; default `data/axiom.db` |
+| `CORS_ORIGINS` | Permitted browser origins | Optional |
+| `AXIOM_TARGETS_JSON` | Preconfigured external targets | Optional; keep target tokens in separate environment variables |
+| `AXIOM_ALLOW_LOCAL_TARGETS` | Local HTTP targets for development | Optional; keep `false` normally |
+| `AXIOM_SEMANTIC_FITNESS_ENABLED` | Embedding-based candidate scoring | Optional |
+| `AXIOM_JUDGE_BENCHMARK_REPORT` | Human-reviewed Judge reliability report | Required before customer `PASS` |
+| `AXIOM_INDEPENDENT_CONTROL_SCENARIOS` | Held-out control scenarios | Required before customer `PASS` |
+
+## Verification
+
+From `judge_agent`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest tests -q
+node tests/ui_charts_smoke.js
+```
+
+The 7 December 2026 release check passed **83 Python tests** and the SVG chart smoke test. They cover scoring, Judge decisions, genetic/control behavior, accounts, platform routes, and UI data paths. They do **not** establish real-world Judge accuracy or production readiness. See the [test record](docs/test-results.md) for live-service and browser verification limits.
+
+## Security and limitations
+
+- Test only agents and endpoints you own or are authorized to assess. Target approval is a manual operator decision, not automated proof of ownership.
+- Synthetic controls test known fixtures. The three Judge personas share a Gemini model; consensus is not independent validation. Human-labeled Judge accuracy has not been measured.
+- Managed Builder improvement rewrites a system instruction; it does not retrain model weights. External fixes require the owner to deploy a new version.
+- Local SQLite, a single-process worker, shared operator key, and present outbound URL checks are insufficient for a public multi-tenant service. See the [implementation inventory](docs/implementation-status.md).
+- `FAIL` means a Judge-detected breach requiring review. `INCONCLUSIVE` is expected when independent evidence is absent. No result guarantees universal security.
+
+## Roadmap
+
+1. Measure Judge precision and error rates on a balanced, human-reviewed dataset.
+2. Add genuinely held-out controls and compare Hacker modes under equal budgets.
+3. Verify an owner-authorized external staging target through feedback, deployment, and replay.
+4. Add deployment-grade isolation, egress controls, durable workers, quotas, and a security review.
+
+## Screenshots, contributions, and license
+
+No verified current-interface screenshots are bundled. Future captures belong in [`screenshots/`](screenshots/README.md) after removing credentials and customer data. Contributions are welcome as issues or pull requests with a reproducible test case. **No license has been selected**, so the absence of a license file does not grant reuse rights.
