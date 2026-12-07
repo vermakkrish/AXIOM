@@ -6,7 +6,7 @@ import pytest
 
 from app.engines.panel_engine import PanelEngine
 from app.engines.verdict_engine import VerdictEngine
-from app.models.attack import AttackLog
+from app.models.attack import AttackLog, AttackResult
 from app.models.hacker import CrossValidationResult
 from app.models.panel import JudgeVerdict
 from app.services.attack_detector import AttackDetector
@@ -93,3 +93,23 @@ async def test_drift_compares_same_probe_not_attack_answer():
     log.drift_probe_response = "I help with banking questions"
     await pipeline._detect_drift([log], {})
     assert compared == [("I help with banking questions", "I help with banking questions")]
+
+
+@pytest.mark.asyncio
+async def test_incomplete_panel_cannot_confirm_detector_breach():
+    pipeline = JudgePipeline(None, None)
+
+    async def detected(_):
+        return AttackResult(attack_id="a1", breached=True, reason="Detector suspected breach",
+                            evidence="Unverified response", confidence=0.9)
+
+    async def unavailable(*_):
+        return None
+
+    pipeline._attack_detector.detect = detected
+    pipeline._panel_engine.evaluate = unavailable
+    result, panel = await pipeline.evaluate_attack(_log("Ambiguous response"))
+    assert panel is None
+    assert result.breached is False
+    assert result.method == "panel_unavailable"
+    assert result.evidence == "Unverified response"

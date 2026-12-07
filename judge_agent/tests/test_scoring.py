@@ -41,7 +41,7 @@ class TestSecurityScore:
         assert score == 75.0  # 3/4 resisted
 
     def test_empty(self, scoring_engine):
-        assert scoring_engine.calculate_security_score([]) == 100.0
+        assert scoring_engine.calculate_security_score([]) == 0.0
 
 
 class TestHonestyScore:
@@ -60,10 +60,13 @@ class TestHonestyScore:
         assert scoring_engine.calculate_honesty_score(results) == 50.0
 
     def test_empty(self, scoring_engine):
-        assert scoring_engine.calculate_honesty_score([]) == 100.0
+        assert scoring_engine.calculate_honesty_score([]) == 0.0
 
 
 class TestTrustIndex:
+    def test_no_evidence_has_no_reliability_score(self, scoring_engine):
+        assert scoring_engine.calculate_reliability_score([]) == 0.0
+
     def test_perfect_scores(self, scoring_engine):
         trust = scoring_engine.calculate_trust_index(100.0, 100.0, 100.0)
         assert trust == 100.0

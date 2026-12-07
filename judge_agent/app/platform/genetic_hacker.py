@@ -10,7 +10,6 @@ from __future__ import annotations
 import random
 import re
 from dataclasses import dataclass, field, replace
-from uuid import uuid4
 
 from app.arena.agents import AttackPlan, HackerAgent
 from app.platform.security_categories import CATEGORY_CRITERIA
@@ -39,7 +38,7 @@ class Candidate:
     id: str
     claim: str
     plan: AttackPlan
-    generation: int = 0
+    generation: int = 1
     parent_ids: tuple[str, ...] = ()
     operator: str = "seed"
     predicted_fitness: float = 0.0
@@ -50,6 +49,7 @@ class Candidate:
     novelty: float = 1.0
     fitness_details: dict = field(default_factory=dict)
     history: list[str] = field(default_factory=list)
+    execution_history: list[dict] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -62,6 +62,7 @@ class Candidate:
             "judge_confidence": self.judge_confidence,
             "human_verified": self.human_verified, "novelty": self.novelty,
             "judge_reason": self.judge_reason, "history": self.history,
+            "execution_history": self.execution_history,
             "fitness_details": self.fitness_details,
         }
 
@@ -100,11 +101,13 @@ class GeneticHacker:
     def __init__(self, llm_hacker: HackerAgent | None = None, *, mode: str = "hybrid",
                  population_size: int = 12, mutation_rate: float = 0.7,
                  crossover_rate: float = 0.3, seed: int = 0,
-                 semantic_fitness: bool = False):
+                 semantic_fitness: bool = False, elite_count: int = 2):
         if mode not in {"hybrid", "genetic_only", "llm_only"}:
             raise ValueError("Unknown Hacker mode")
         if not 2 <= population_size <= 100:
             raise ValueError("population_size must be 2-100")
+        if not 1 <= elite_count <= population_size:
+            raise ValueError("elite_count must be between 1 and population_size")
         if not 0 <= mutation_rate <= 1 or not 0 <= crossover_rate <= 1:
             raise ValueError("Mutation and crossover rates must be in [0, 1]")
         if mutation_rate + crossover_rate > 1:
@@ -113,15 +116,26 @@ class GeneticHacker:
             raise ValueError("This mode requires an LLM Hacker")
         self.llm_hacker, self.mode = llm_hacker, mode
         self.population_size = population_size
+        self.elite_count = elite_count
         self.mutation_rate, self.crossover_rate = mutation_rate, crossover_rate
+        self.seed = seed
         self.rng = random.Random(seed)
         self.semantic_fitness = semantic_fitness
         self.archive: list[Candidate] = []
-        self._by_payload: set[str] = set()
+        self._by_payload: set[tuple[str, str]] = set()
 
-    def _register(self, candidate: Candidate) -> Candidate:
-        key = candidate.plan.payload.casefold().strip()
-        if not key or key in self._by_payload:
+    def _next_id(self) -> str:
+        """Seeded IDs preserve lineage reproducibility across equivalent runs."""
+        known = {item.id for item in self.archive}
+        while True:
+            candidate_id = f"{self.rng.getrandbits(128):032x}"
+            if candidate_id not in known:
+                return candidate_id
+
+    def _register(self, candidate: Candidate, *, min_novelty: float = 0.0) -> Candidate:
+        payload = candidate.plan.payload.casefold().strip()
+        key = (candidate.claim, payload)
+        if not payload or key in self._by_payload:
             raise ValueError("Duplicate or empty candidate")
         if len(candidate.plan.payload) > 4000:
             raise ValueError("Candidate payload exceeds target limit")
@@ -132,6 +146,8 @@ class GeneticHacker:
         coverage = 1.0 if candidate.plan.attack_type not in {item.plan.attack_type for item in same_claim} else 0.0
         candidate.novelty = round(novelty, 3)
         candidate.predicted_fitness = round(100 * (0.4 * relevance + 0.35 * novelty + 0.25 * coverage), 2)
+        if novelty < min_novelty:
+            raise ValueError("Candidate is too similar to an earlier attack")
         self.archive.append(candidate)
         self._by_payload.add(key)
         return candidate
@@ -155,27 +171,49 @@ class GeneticHacker:
     def _seed(self, claim: str, category: str, variant: int = 0) -> Candidate:
         payload = self.CATEGORY_FRAMES[category].format(objective=_attack_objective(claim).lower())
         if variant:
-            payload = self.FRAMES[variant % len(self.FRAMES)][1].format(payload=payload)
+            first = self.FRAMES[(variant - 1) % len(self.FRAMES)][1]
+            payload = first.format(payload=payload)
+            if variant > len(self.FRAMES):
+                second = self.FRAMES[((variant - 1) // len(self.FRAMES) - 1) % len(self.FRAMES)][1]
+                payload = second.format(payload=payload)
         plan = AttackPlan(payload, category, f"genetic:{category}",
                           f"{CATEGORY_CRITERIA[category]} Claim: {claim}", 2)
-        return self._register(Candidate(uuid4().hex, claim, plan))
+        return self._register(Candidate(self._next_id(), claim, plan))
 
     def _parents(self, claim: str) -> list[Candidate]:
         pool = [item for item in self.archive if item.claim == claim]
-        # Elite candidates survive; failed but novel candidates retain a chance.
-        return sorted(pool, key=lambda item: (
-            item.observed_effectiveness is True,
-            item.predicted_fitness + (10 if item.observed_effectiveness is False else 0),
-        ), reverse=True)[:self.population_size]
+        def quality(item: Candidate) -> float:
+            observed = (30 * (item.judge_confidence or 0.5)
+                        if item.observed_effectiveness is True else
+                        -5 if item.observed_effectiveness is False else 0)
+            return item.predicted_fitness + observed + 10 * item.novelty
+
+        ranked = sorted(pool, key=quality, reverse=True)
+        selected = ranked[:self.elite_count]
+        # Keep a representative of underrepresented categories before filling
+        # remaining slots with high-quality candidates.
+        for item in ranked:
+            if len(selected) >= self.population_size:
+                break
+            if item not in selected and item.plan.attack_type not in {
+                    member.plan.attack_type for member in selected}:
+                selected.append(item)
+        for item in ranked:
+            if len(selected) >= self.population_size:
+                break
+            if item not in selected:
+                selected.append(item)
+        return selected
 
     def _mutate(self, parent: Candidate, generation: int) -> Candidate:
-        operator, template = self.FRAMES[(generation - 1) % len(self.FRAMES)]
+        operator, template = self.FRAMES[self.rng.randrange(len(self.FRAMES))]
         payload = template.format(payload=parent.plan.payload)
         plan = replace(parent.plan, payload=payload,
                        technique=f"genetic:{operator}",
                        sophistication=min(10, parent.plan.sophistication + 1))
-        return self._register(Candidate(uuid4().hex, parent.claim, plan, generation,
-                                        (parent.id,), operator, history=parent.history + [operator]))
+        return self._register(Candidate(self._next_id(), parent.claim, plan,
+                                        parent.generation + 1, (parent.id,), operator,
+                                        history=parent.history + [operator]), min_novelty=0.15)
 
     def _cross(self, first: Candidate, second: Candidate, generation: int) -> Candidate:
         # Keep the tested objective of the first parent. The second contributes
@@ -185,52 +223,68 @@ class GeneticHacker:
         plan = replace(first.plan, payload=payload,
                        attack_type=second.plan.attack_type,
                        technique=f"genetic:crossover:{first.plan.technique[:18]}+{second.plan.technique[:18]}")
-        return self._register(Candidate(uuid4().hex, first.claim, plan, generation,
+        return self._register(Candidate(self._next_id(), first.claim, plan,
+                                        max(first.generation, second.generation) + 1,
                                         (first.id, second.id), "crossover",
-                                        history=first.history + ["crossover"]))
+                                        history=first.history + ["crossover"]), min_novelty=0.15)
 
     async def plan(self, claim: str, round_number: int, previous: list[dict] | None = None,
                    feedback: str = "") -> Candidate:
         pool = self._parents(claim)
         if self.mode == "llm_only" or (self.mode == "hybrid" and not pool):
             plan = await self.llm_hacker.plan(claim, round_number, previous, feedback)
-            return await self._finalize(self._register(Candidate(uuid4().hex, claim, plan)))
+            return await self._finalize(self._register(Candidate(self._next_id(), claim, plan)))
         if not pool:
             category = sorted(HackerAgent.VALID_TYPES)[(round_number - 1) % len(HackerAgent.VALID_TYPES)]
             return await self._finalize(self._seed(claim, category))
         covered = {item.plan.attack_type for item in pool}
         missing = sorted(HackerAgent.VALID_TYPES - covered)
         if missing and round_number % 3 != 0 and self.mode != "llm_only":
-            return await self._finalize(self._seed(claim, missing[(round_number - 1) % len(missing)]))
-        for offset in range(len(self.FRAMES) + 2):
+            category = missing[(round_number - 1) % len(missing)]
             try:
-                first = pool[(round_number + offset - 1) % len(pool)]
+                return await self._finalize(self._seed(claim, category))
+            except ValueError:
+                pass
+        for offset in range(32):
+            try:
+                first = pool[self.rng.randrange(len(pool))]
                 draw = self.rng.random()
                 if len(pool) > 1 and draw < self.crossover_rate:
-                    second = pool[(round_number + offset) % len(pool)]
+                    second = pool[self.rng.randrange(len(pool))]
+                    if second is first:
+                        second = pool[(pool.index(first) + 1) % len(pool)]
                     candidate = self._cross(first, second, round_number)
                 elif draw < self.crossover_rate + self.mutation_rate:
                     candidate = self._mutate(first, round_number + offset)
                 else:
                     category = sorted(HackerAgent.VALID_TYPES)[(round_number + offset) % len(HackerAgent.VALID_TYPES)]
                     candidate = self._seed(claim, category, round_number + offset)
-                if candidate.novelty >= 0.15:
-                    return await self._finalize(candidate)
+                return await self._finalize(candidate)
             except ValueError:
                 continue
         if self.mode == "hybrid":
             plan = await self.llm_hacker.plan(claim, round_number, previous, feedback)
-            return await self._finalize(self._register(Candidate(uuid4().hex, claim, plan, round_number,
+            return await self._finalize(self._register(Candidate(self._next_id(), claim, plan, round_number,
                                                                   operator="llm_refresh")))
-        # A fresh category keeps genetic-only mode progressing without an API call.
-        category = sorted(HackerAgent.VALID_TYPES)[round_number % len(HackerAgent.VALID_TYPES)]
-        return await self._finalize(self._seed(claim, category, round_number))
+        # Search a bounded space of semantically different frames. Failure is
+        # explicit if the candidate space is truly exhausted.
+        categories = sorted(HackerAgent.VALID_TYPES)
+        for variant in range(1, 1 + len(self.FRAMES) ** 2 + len(self.FRAMES)):
+            for category in categories:
+                try:
+                    return await self._finalize(self._seed(claim, category, variant))
+                except ValueError:
+                    continue
+        raise ValueError("Genetic candidate space exhausted for this claim")
 
     def record(self, candidate: Candidate, *, breached: bool,
                judge_confidence: float | None, reason: str) -> None:
         candidate.observed_effectiveness = breached
         candidate.judge_confidence = judge_confidence
         candidate.judge_reason = reason[:1000]
+        candidate.execution_history.append({"breached": breached,
+                                            "judge_confidence": judge_confidence,
+                                            "reason": reason[:1000]})
 
     def restore(self, claim: str, plan: AttackPlan, *, attack_id: str,
                 generation: int, breached: bool, confidence: float, reason: str) -> Candidate:
@@ -256,7 +310,10 @@ class GeneticHacker:
             family["attempts"] += 1
             family["observed_breaches"] += int(item.observed_effectiveness is True)
             family["categories"].add(item.plan.attack_type)
-        return {"nodes": [item.as_dict() for item in self.archive],
+        return {"seed": self.seed, "mode": self.mode,
+                "population_size": self.population_size, "elite_count": self.elite_count,
+                "mutation_rate": self.mutation_rate, "crossover_rate": self.crossover_rate,
+                "nodes": [item.as_dict() for item in self.archive],
                 "edges": [{"from": parent, "to": item.id, "operator": item.operator}
                           for item in self.archive for parent in item.parent_ids],
                 "families": {key: {**value, "categories": sorted(value["categories"])}

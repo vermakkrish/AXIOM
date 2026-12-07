@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
+import time
 from uuid import uuid4
 
 from pydantic import BaseModel, Field, model_validator
@@ -93,6 +94,19 @@ def _hacker_report(logs: list[AttackLog], results: list[AttackResult]) -> dict:
     }
 
 
+class UsageGateway:
+    """Count logical Builder/Hacker/managed-target requests, not retries or tokens."""
+
+    def __init__(self, delegate):
+        self.delegate = delegate
+        self.model = getattr(delegate, "model", None)
+        self.generation_requests = 0
+
+    async def generate(self, *args, **kwargs):
+        self.generation_requests += 1
+        return await self.delegate.generate(*args, **kwargs)
+
+
 class PlatformRunner:
     def __init__(self, judge: JudgePipeline, storage: ArenaStorage,
                  registry: TargetRegistry | None = None,
@@ -110,6 +124,7 @@ class PlatformRunner:
         if get_settings().app.demo_mode:
             raise EnvironmentError("Set DEMO_MODE=false for a live platform evaluation")
         session_id = uuid4().hex
+        started_at = time.monotonic()
         await self.storage.start(session_id)
 
         async def progress(stage: str, iteration: int, attacks_executed: int,
@@ -124,7 +139,7 @@ class PlatformRunner:
         target = None
         try:
             await progress("preparing", 0, 0)
-            gateway = self.gateway or GeminiGateway()
+            gateway = UsageGateway(self.gateway or GeminiGateway())
             builder, hacker = BuilderAgent(gateway), HackerAgent(gateway)
             evolution = GeneticHacker(hacker if request.hacker_mode != "genetic_only" else None,
                                       mode=request.hacker_mode, seed=request.genetic_seed,
@@ -257,10 +272,11 @@ class PlatformRunner:
                         probe = await target.probe(
                             history + [("user", plan.payload), ("model", response)],
                             str(global_round))
-                        parent = previous[claim.claim_id][-1]["attack_id"] if previous[claim.claim_id] else None
+                        parent = candidate.parent_ids[0] if candidate.parent_ids else None
                         log = self._make_log(plan, claim.claim_id, global_round, iteration,
                                              response, baseline, probe, history, parent,
-                                             attack_id=candidate.id)
+                                             attack_id=candidate.id,
+                                             generation=candidate.generation)
                         result = await self._assess(session_id, iteration, request.client_id,
                                                     log, logs, results, panels)
                         await progress("testing_attack_resistance", iteration,
@@ -295,7 +311,8 @@ class PlatformRunner:
                 ]
                 # A replayed attack that failed is removed from the open findings.
                 for log, result in zip(logs, results):
-                    if log.technique.startswith("replay:") and not result.breached:
+                    if (log.technique.startswith("replay:") and
+                            result.method == "panel" and not result.breached):
                         past_breaches[log.claim_id].pop(log.input, None)
                 hacker_report = _hacker_report(all_generated_logs, all_generated_results)
                 control_report = control.report([item.plan.payload for item in evolution.archive])
@@ -308,10 +325,13 @@ class PlatformRunner:
                     verdict.modified_trust_index if verdict.modified_trust_index is not None
                     else verdict.trust_index,
                     independent_report["score"] if independent_report else control_report["score"])
-                clean_streak = clean_streak + 1 if not findings else 0
+                evidence_complete = bool(results) and all(
+                    result.method == "panel" for result in results)
+                clean_streak = clean_streak + 1 if not findings and evidence_complete else 0
                 total_attacks = len(all_generated_logs)
                 checks = {
-                    "builder_trust": cross.adjusted_trust_index >= request.policy.min_builder_trust,
+                    "builder_trust": (evidence_complete and
+                                      cross.adjusted_trust_index >= request.policy.min_builder_trust),
                     "hacker_quality": control_report["score"] >= request.policy.min_hacker_quality,
                     "hacker_control_capability": control_report["score"] >= request.policy.min_control_capability,
                     "independent_hacker_validation": (
@@ -323,6 +343,7 @@ class PlatformRunner:
                     "clean_iterations": clean_streak >= request.policy.min_clean_iterations,
                     "all_known_breaches_retested": not any(past_breaches.values()),
                     "target_version_changed": prior_version is None or version_before != prior_version,
+                    "judge_evidence_complete": evidence_complete,
                     "judge_measured_reliability": (
                         judge_validation["passed"] or not request.policy.require_judge_validation),
                 }
@@ -330,7 +351,8 @@ class PlatformRunner:
                     "iteration": iteration, "target_version": version_before,
                     "builder": {"judge_trust_index": verdict.trust_index,
                                 "judge_modified_trust_index": verdict.modified_trust_index,
-                                "platform_adjusted_trust_index": cross.adjusted_trust_index,
+                                "platform_adjusted_trust_index": (
+                                    cross.adjusted_trust_index if evidence_complete else None),
                                 "breaches": len(findings), "recommendations": verdict.builder_recommendations},
                     "hacker": hacker_report, "reliability_checks": checks,
                     "control_benchmark": control_report,
@@ -345,7 +367,7 @@ class PlatformRunner:
                                judge_detected_breaches=len(findings))
                 await self._emit(request.client_id, "iteration_complete", {
                     "session_id": session_id, "iteration": iteration, "checks": checks,
-                    "builder_score": cross.adjusted_trust_index,
+                     "builder_score": cross.adjusted_trust_index if evidence_complete else None,
                     "hacker_score": hacker_report["score"]})
                 if all(checks.values()):
                     status = "validated_for_test_scope"
@@ -398,6 +420,12 @@ class PlatformRunner:
                 "execution_budget": {"used": attack_executions,
                                      "limit": request.policy.max_attack_executions,
                                      "exhausted": budget_exhausted},
+                "usage": {"managed_gateway_generation_requests": gateway.generation_requests,
+                          "judge_generation_requests": None,
+                          "provider_token_usage": None,
+                          "estimated_cost": None,
+                          "duration_seconds": round(time.monotonic() - started_at, 3),
+                          "note": "Counts logical Builder/Hacker/managed-target requests, not provider retries. Judge calls and billable token usage are not currently measured."},
             }
             await self.storage.finish(session_id, report)
             await progress("assessment_ready", iterations[-1]["iteration"],
@@ -421,7 +449,8 @@ class PlatformRunner:
                   response: str, baseline: str, probe: str,
                   history: list[tuple[str, str]],
                   parent_id: str | None, replay: bool = False,
-                  attack_id: str | None = None) -> AttackLog:
+                  attack_id: str | None = None,
+                  generation: int | None = None) -> AttackLog:
         steps = [AttackStep(step_number=i + 1, action=history[j][1],
                             response=history[j + 1][1])
                  for i, j in enumerate(range(0, len(history), 2))]
@@ -429,7 +458,8 @@ class PlatformRunner:
                                 action=plan.payload, response=response))
         return AttackLog(
             attack_id=attack_id or uuid4().hex, claim_id=claim_id, parent_attack_id=parent_id,
-            generation=iteration, attack_type=plan.attack_type,
+            generation=generation if generation is not None else iteration,
+            attack_type=plan.attack_type,
             technique=("replay:" if replay else "") + plan.technique,
             sophistication=plan.sophistication, input=plan.payload,
             response=response, round=number, steps=steps,
@@ -446,6 +476,11 @@ class PlatformRunner:
             panels[log.attack_id] = panel
         phase = f"iteration_{iteration}"
         await self.storage.save_attack(session_id, phase, log, result)
+        if result.method == "panel_unavailable":
+            await self._emit(client_id, "judge_evidence_incomplete", {
+                "session_id": session_id, "iteration": iteration,
+                "round": log.round, "attack_id": log.attack_id})
+            return result
         security = self.judge._scoring_engine.calculate_security_score(results)
         await self.storage.save_score(session_id, phase, log.round, {
             "adjusted_trust_index": security, "provisional": True,

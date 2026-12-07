@@ -378,6 +378,23 @@ class AccountStore:
         return [{"id": row[0], "name": row[1], "created_at": row[2]}
                 for row in await cursor.fetchall()]
 
+    async def operator_usage(self) -> list[dict]:
+        """Aggregate measured customer-run usage without disclosing payloads."""
+        cursor = await self.db.execute(
+            "SELECT j.organisation_id, COUNT(*), "
+            "SUM(CASE WHEN json_extract(s.result_json,'$.usage') IS NOT NULL THEN 1 ELSE 0 END), "
+            "SUM(CAST(json_extract(s.result_json,'$.execution_budget.used') AS INTEGER)), "
+            "SUM(CAST(json_extract(s.result_json,'$.usage.managed_gateway_generation_requests') AS INTEGER)), "
+            "SUM(CAST(json_extract(s.result_json,'$.usage.duration_seconds') AS REAL)) "
+            "FROM customer_jobs j JOIN arena_sessions s ON s.session_id=j.session_id "
+            "WHERE j.status='complete' AND s.status='complete' "
+            "GROUP BY j.organisation_id")
+        return [{"organisation_id": row[0], "completed_jobs": row[1],
+                 "measured_usage_jobs": row[2], "attacks_executed": row[3],
+                 "managed_gateway_generation_requests": row[4],
+                 "duration_seconds": round(row[5], 3) if row[5] is not None else None}
+                for row in await cursor.fetchall()]
+
     async def close(self):
         if self.db:
             await self.db.close()

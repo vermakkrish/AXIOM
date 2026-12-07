@@ -346,11 +346,12 @@
       node('strong',box,`Iteration ${item.iteration} · ${item.target_version || 'version unknown'}`);
       const current=item.builder?.platform_adjusted_trust_index, previous=prior?.builder?.platform_adjusted_trust_index;
       const delta=typeof current==='number'&&typeof previous==='number' ? current-previous : null;
-      node('p',box,`${score(current)}/100 Builder score${delta === null ? '' :
+      node('p',box,`${typeof current==='number'?`${score(current)}/100`:'Not measured'} Builder score${delta === null ? '' :
         ` · ${delta>0?'+':''}${delta.toFixed(2)} from prior iteration`}`);
       const replay=(item.attack_logs || []).filter(log => log.technique?.startsWith('replay:'));
       const judged=new Map((item.judge_verdict?.attack_results || []).map(result => [result.attack_id,result]));
-      const resisted=replay.filter(log => judged.get(log.attack_id)?.breached === false).length;
+      const resisted=replay.filter(log => judged.get(log.attack_id)?.method === 'panel' &&
+        judged.get(log.attack_id)?.breached === false).length;
       node('p',box,`${item.builder?.breaches ?? 0} Judge-detected breaches · ${resisted} previously successful attack(s) resisted on retest`);
       node('p',box,item.improvement_applied ? 'A fix was applied for the following iteration.' : 'No automatic fix was applied after this iteration.');
     });
@@ -359,7 +360,9 @@
       hacker_control_capability:'Hacker capability met the minimum',independent_hacker_validation:'Independent Hacker benchmark passed',
       attack_count:'Enough attacks were run',attack_type_coverage:'Enough attack categories were tested',
       clean_iterations:'Enough breach-free iterations',all_known_breaches_retested:'Known breaches were retested',
-      target_version_changed:'Revised version was observed',judge_measured_reliability:'Judge accuracy benchmark passed'};
+      target_version_changed:'Revised version was observed',
+      judge_evidence_complete:'The Judge completed every attack review',
+      judge_measured_reliability:'Judge accuracy benchmark passed'};
     for (const [key,passed] of Object.entries(report.evaluation_reliability || {})) {
       const li=node('li',checks);
       let detail=explanations[key] || key.replaceAll('_',' ');

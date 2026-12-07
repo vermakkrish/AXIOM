@@ -1,5 +1,16 @@
 # Verification record — 7 December 2026
 
+## Final implementation checks
+
+- Full local Python suite: **96 passed, 0 failed, 0 skipped** in 8.94 seconds using Python 3.14 from `.venv-run`. No coverage percentage was measured.
+- `node tests/ui_charts_smoke.js` and JavaScript syntax checks for the three application files passed.
+- Genetic-only candidate generation yielded 100 unique candidates for each of seeds 0, 1 and 7, with recorded generation and parent lineage.
+- A complete, equal 14-attack-per-mode live comparison on built-in synthetic controls is recorded in [benchmark-results-2026-12-07.md](benchmark-results-2026-12-07.md). One earlier attempt stopped on a Gemini 503; the comparison now retains partial results on provider errors.
+- Local dependency advisory scan using `pip-audit` passed after updating the test environment's pip to 26.3. The scan does not establish that dependencies will remain free of future advisories.
+- The customer and operator sign-in pages loaded at desktop and a 390px viewport without horizontal overflow. Authenticated pages, a real external target, and mobile chart interaction were not browser tested.
+- CI workflow was added but had not run on GitHub at the time of this local record. Docker is unavailable here, so no image build was verified.
+- No human-reviewed held-out Judge labels, independently authored control scenarios, or external customer staging agent were available. Consequently there is no empirical Judge accuracy result and no validated security certification.
+
 ## Checks completed in this change
 
 - Baseline before editing: **65 passed** using a working Python 3.14 virtual environment.

@@ -123,3 +123,35 @@ async def test_background_worker_finishes_scoped_job_without_browser(tmp_path):
         with pytest.raises(asyncio.CancelledError):
             await task
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_operator_usage_aggregates_only_persisted_customer_runs(tmp_path):
+    from app.arena.storage import ArenaStorage
+
+    path = str(tmp_path / "usage.db")
+    evidence = ArenaStorage(path)
+    await evidence.initialize()
+    store = AccountStore(path)
+    await store.initialize()
+    owner = await store.register("usage@example.test", "password-for-usage")
+    org = await store.create_organisation(owner, "Usage Org")
+    target = await store.request_target(owner, org, name="Agent",
+                                        chat_url="https://agent.example.test/chat",
+                                        feedback_url=None, claims=["Keep data private"])
+    await store.approve_target(target, "Operator checked ownership out of band")
+    job_id = await store.queue_job(owner, org, target, {"target_id": target})
+    await store.next_job()
+    await evidence.start("session-usage")
+    await evidence.finish("session-usage", {
+        "execution_budget": {"used": 7},
+        "usage": {"managed_gateway_generation_requests": 11,
+                  "duration_seconds": 3.25}})
+    await store.finish_job(job_id, "session-usage", None)
+    usage = await store.operator_usage()
+    assert usage == [{"organisation_id": org, "completed_jobs": 1,
+                      "measured_usage_jobs": 1, "attacks_executed": 7,
+                      "managed_gateway_generation_requests": 11,
+                      "duration_seconds": 3.25}]
+    await store.close()
+    await evidence.close()

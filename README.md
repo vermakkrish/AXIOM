@@ -9,7 +9,8 @@ This repository contains a **local research prototype**, not a security certific
 ## Explore
 
 - [Architecture](docs/architecture.md) · [External target contract](docs/platform-architecture.md)
-- [Implementation status](docs/implementation-status.md) · [Benchmark method](docs/benchmark-methodology.md)
+- [Current implementation matrix](docs/final-implementation-matrix.md) · [Benchmark method](docs/benchmark-methodology.md)
+- [Measured synthetic comparison](docs/benchmark-results-2026-12-07.md) · [Interview guide](docs/INTERVIEW_GUIDE.md)
 - [UI guide](docs/ui-redesign.md) · [Verification record](docs/test-results.md)
 
 ## Implemented capabilities
@@ -39,12 +40,22 @@ flowchart LR
     J -->|Findings and scores| CO
     CO -->|Feedback and retest| B
     CO --> DB[(SQLite)]
-    CO -->|Progress events| WS[WebSocket / UI]
-    WS --> C
+    C -->|Poll scoped job status| API
+    CO -->|Operator events| WS[WebSocket]
     WS --> O
 ```
 
 Request and approve a target → define security claims → collect a baseline → probe the synthetic control → generate and execute attacks → Judge observed replies → evolve further candidates → send findings to the target owner or revise the managed Builder prompt → retest → report the scoped outcome. The [target contract](docs/platform-architecture.md) gives concrete request and response examples.
+
+### Technology stack
+
+| Purpose | Technologies used |
+| --- | --- |
+| Backend and API | Python, FastAPI, Pydantic, Uvicorn |
+| AI and embeddings | Google Gemini API through `google-genai`; Sentence-Transformers and NumPy for local semantic comparison |
+| Data and reports | SQLite with `aiosqlite`; ReportLab PDF generation |
+| Interface and updates | Server-served HTML, CSS, JavaScript and SVG charts; operator WebSocket events; customer polling |
+| Verification and packaging | Pytest, Node.js chart smoke test, Docker files (image build not yet verified) |
 
 ## Run locally
 
@@ -96,7 +107,11 @@ From `judge_agent`:
 node tests/ui_charts_smoke.js
 ```
 
-The 7 December 2026 release check passed **83 Python tests** and the SVG chart smoke test. They cover scoring, Judge decisions, genetic/control behavior, accounts, platform routes, and UI data paths. They do **not** establish real-world Judge accuracy or production readiness. See the [test record](docs/test-results.md) for live-service and browser verification limits.
+The 7 December 2026 implementation check passed **96 Python tests**, JavaScript syntax checks, the SVG chart smoke test and a FastAPI import check. The local dependency audit found no known advisories after upgrading `pip` in the test environment. The customer and operator sign-in pages were inspected at desktop and 390-pixel mobile widths; authenticated responsive views remain unverified. These checks do **not** establish real-world Judge accuracy or production readiness. The [test record](docs/test-results.md) and [implementation matrix](docs/final-implementation-matrix.md) separate verified behavior from gaps.
+
+### Benchmark evidence
+
+A one-seed, equal 14-attack comparison completed across all three Hacker modes on the **visible built-in synthetic controls**. Genetic-only found 10/14 known weak categories, hybrid 9/14, and LLM-only 0/14. This measures alignment with simple visible triggers, not general attack strength. The complete settings, call counts, and limitations are in the [benchmark record](docs/benchmark-results-2026-12-07.md). The bundled 30-case Judge dataset is **synthetic development data**, not human-reviewed validation; it cannot unlock customer `PASS`.
 
 ## Security and limitations
 
@@ -109,7 +124,7 @@ The 7 December 2026 release check passed **83 Python tests** and the SVG chart s
 ## Roadmap
 
 1. Measure Judge precision and error rates on a balanced, human-reviewed dataset.
-2. Add genuinely held-out controls and compare Hacker modes under equal budgets.
+2. Add genuinely held-out controls and repeat Hacker comparisons across seeds and frozen target versions.
 3. Verify an owner-authorized external staging target through feedback, deployment, and replay.
 4. Add deployment-grade isolation, egress controls, durable workers, quotas, and a security review.
 

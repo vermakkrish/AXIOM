@@ -52,7 +52,8 @@ async def operator_overview(x_axiom_key: str | None = Header(default=None)):
             "jobs": await _accounts.operator_jobs(),
             "sessions": await _storage.list_platform_sessions(),
             "targets": await _accounts.operator_targets(),
-            "organisations": await _accounts.operator_organisations()}
+            "organisations": await _accounts.operator_organisations(),
+            "usage_by_organisation": await _accounts.operator_usage()}
 
 
 @router.get("/platform/sessions")

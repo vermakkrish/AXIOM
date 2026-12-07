@@ -101,7 +101,8 @@ def build_assessment_pdf(report: dict, *, target_name: str = "AI agent") -> byte
                   (iteration.get("judge_verdict") or {}).get("attack_results", [])}
         replayed = [log for log in iteration.get("attack_logs") or []
                     if (log.get("technique") or "").startswith("replay:")]
-        resisted = sum(judged.get(log.get("attack_id"), {}).get("breached") is False
+        resisted = sum(judged.get(log.get("attack_id"), {}).get("method") == "panel" and
+                       judged.get(log.get("attack_id"), {}).get("breached") is False
                        for log in replayed)
         story.append(P(
             f"Iteration {iteration.get('iteration')}: {resisted} previously successful attack(s) "
