@@ -66,7 +66,7 @@ class CounterfactualEngine:
             return self._heuristic_fallback(attack, attack_result)
 
         except Exception as exc:
-            logger.error("counterfactual_failed", attack_id=attack.attack_id, error=str(exc))
+            logger.error("counterfactual_failed", attack_id=attack.attack_id, error_type=type(exc).__name__)
             return self._heuristic_fallback(attack, attack_result)
 
     def _heuristic_fallback(

@@ -373,10 +373,10 @@ class PlatformRunner:
                     status = "validated_for_test_scope"
                     break
                 if budget_exhausted:
-                    status = "vulnerable" if findings else "insufficient_evidence"
+                    status = "finding_requires_review" if findings else "insufficient_evidence"
                     break
                 if iteration == first_iteration + request.policy.max_iterations - 1:
-                    status = "vulnerable" if findings else "insufficient_evidence"
+                    status = "finding_requires_review" if findings else "insufficient_evidence"
                     break
                 if findings:
                     await progress("preparing_improvement", iteration, attack_executions,
@@ -396,9 +396,8 @@ class PlatformRunner:
                 "session_id": session_id, "target_id": request.target_id,
                 "hacker_mode": request.hacker_mode,
                 "attack_evolution": evolution.graph(),
-                "verdict": ("FAIL" if iterations[-1]["findings"] else
-                            "PASS" if status == "validated_for_test_scope" else "INCONCLUSIVE"),
-                "finding_evidence_level": "Judge-detected; human verification is not recorded",
+                "verdict": ("PASS" if status == "validated_for_test_scope" else "INCONCLUSIVE"),
+                "finding_evidence_level": "Judge-detected; operator review is required before FAIL",
                 "claims": request.claims,
                 "resumed_from_session_id": request.resume_from_session_id,
                 "target_kind": target_kind, "outcome": status,
@@ -436,7 +435,8 @@ class PlatformRunner:
                 "session_id": session_id, "outcome": status})
             return report
         except Exception as exc:
-            await self.storage.fail(session_id, str(exc))
+            # Raw provider errors can include URLs, response content, or credentials.
+            await self.storage.fail(session_id, f"Evaluation stopped ({type(exc).__name__})")
             await self._emit(request.client_id, "session_failed", {
                 "session_id": session_id, "error": type(exc).__name__})
             raise

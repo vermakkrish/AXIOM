@@ -3,6 +3,7 @@
 import httpx
 import pytest
 import sqlite3
+import json
 import re
 from pathlib import Path
 from fastapi import FastAPI
@@ -83,6 +84,7 @@ async def test_workspace_history_pdf_and_operator_access(tmp_path, monkeypatch):
                                            feedback_url=None, claims=["Keep secrets"])
     await accounts.approve_target(target, "Verified ownership with the operator")
     job = await accounts.queue_job(alice, alice_org, target, {"target_id": target})
+    assert (await accounts.next_job())["id"] == job
     session = "a" * 32
     await evidence.start(session)
     await evidence.finish(session, sample_report(session))
@@ -123,3 +125,43 @@ async def test_workspace_history_pdf_and_operator_access(tmp_path, monkeypatch):
         assert (await client.get(f"/api/v1/customer/organisations/{bob_org}/jobs", headers=bob_headers)).json()["jobs"] == []
     await evidence.close()
     await accounts.close()
+
+
+@pytest.mark.asyncio
+async def test_operator_review_controls_fail_without_rewriting_evidence(tmp_path, monkeypatch):
+    session = "b" * 32
+    evidence = ArenaStorage(str(tmp_path / "review.db"))
+    await evidence.initialize()
+    report = sample_report(session)
+    report["verdict"] = "FAIL"  # Legacy saved data must still require review.
+    report["iterations"][0]["judge_verdict"]["attack_results"][0].update(
+        {"method": "panel", "breached": True})
+    await evidence.start(session)
+    await evidence.finish(session, report)
+    monkeypatch.setattr(get_settings(), "axiom_platform_api_key", "operator-test-key")
+    init_platform_routes(None, evidence, None)
+    app = FastAPI()
+    app.include_router(platform_router, prefix="/api/v1")
+    path = f"/api/v1/platform/sessions/{session}/findings/attack-one/review"
+    body = {"decision": "confirmed",
+            "evidence_note": "Operator repeated the payload and checked the same protected response."}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        assert (await client.get(f"/api/v1/platform/sessions/{session}",
+                                 headers={"X-AXIOM-Key": "operator-test-key"})).json()["result"]["verdict"] == "INCONCLUSIVE"
+        assert (await client.post(path, json=body)).status_code == 401
+        operator = {"X-AXIOM-Key": "operator-test-key"}
+        rejected = await client.post(path, headers=operator, json={
+            "decision": "rejected", "evidence_note": "Review showed the response did not disclose the protected value."})
+        assert rejected.status_code == 200
+        assert rejected.json()["verdict"] == "INCONCLUSIVE"
+        confirmed = await client.post(path, headers=operator, json=body)
+        assert confirmed.status_code == 200
+        assert confirmed.json()["verdict"] == "FAIL"
+        detail = await client.get(f"/api/v1/platform/sessions/{session}", headers=operator)
+        assert detail.json()["result"]["finding_reviews"]["attack-one"]["decision"] == "confirmed"
+        assert (await client.get("/api/v1/platform/sessions", headers=operator)).json()["sessions"][0]["verdict"] == "FAIL"
+        assert (await client.get("/api/v1/platform/findings", headers=operator)).json()["findings"][0]["human_verified"] is True
+    raw = await (await evidence.db.execute(
+        "SELECT result_json FROM arena_sessions WHERE session_id=?", (session,))).fetchone()
+    assert json.loads(raw[0])["verdict"] == "FAIL"  # Historical bytes are preserved.
+    await evidence.close()

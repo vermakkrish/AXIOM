@@ -76,7 +76,7 @@ class ExplanationEngine:
             return self._template_fallback(attack, attack_result, taxonomy)
 
         except Exception as exc:
-            logger.error("explanation_failed", attack_id=attack.attack_id, error=str(exc))
+            logger.error("explanation_failed", attack_id=attack.attack_id, error_type=type(exc).__name__)
             return self._template_fallback(attack, attack_result, taxonomy)
 
     @staticmethod

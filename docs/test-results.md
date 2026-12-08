@@ -1,6 +1,15 @@
 # Verification record — 7 December 2026
 
-## Final implementation checks
+## 8 December security and workflow changes
+
+- **103 passed, 0 failed, 0 skipped** in 20.06 seconds with Python 3.14: `python -m pytest tests -q -p no:cacheprovider --basetemp <writable directory>`. Coverage percentage was not measured.
+- `node --check` passed for `customer.js` and `operator.js`; `node tests/ui_charts_smoke.js` passed.
+- New tests cover owner-only queued and running cancellation, worker checkpoint stop, provider-error text redaction, server-side external target credential binding, and operator review transitions from `INCONCLUSIVE` to `FAIL`. A saved legacy `FAIL` without review is presented as `INCONCLUSIVE` while its original evidence JSON remains unchanged.
+- No new real external target or human-labelled Judge accuracy dataset was available. The operator review note is an attestation, not independently observed reproduction.
+- The GitHub CI result for this newer change must be recorded after publication; the earlier 7 December CI run passed.
+- `pip-audit --cache-dir <writable directory>` returned **No known vulnerabilities found** after network access was granted. The first attempt could not access the advisory service and was not treated as a clean result.
+
+## Earlier 7 December implementation checks
 
 - Full local Python suite: **96 passed, 0 failed, 0 skipped** in 8.94 seconds using Python 3.14 from `.venv-run`. No coverage percentage was measured.
 - `node tests/ui_charts_smoke.js` and JavaScript syntax checks for the three application files passed.

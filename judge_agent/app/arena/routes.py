@@ -28,10 +28,10 @@ async def run_arena(request: ArenaRunRequest, _operator=Depends(require_operator
     try:
         return await _runner.run(request)
     except EnvironmentError as exc:
-        raise HTTPException(503, str(exc)) from exc
+        raise HTTPException(503, "Evaluation provider is not configured") from exc
     except Exception as exc:
-        logger.error("arena_run_failed", error=str(exc))
-        raise HTTPException(502, "Arena run failed; inspect server logs and session storage") from exc
+        logger.error("arena_run_failed", error_type=type(exc).__name__)
+        raise HTTPException(502, "Arena run failed; inspect session status") from exc
 
 
 @router.get("/arena", response_class=HTMLResponse)

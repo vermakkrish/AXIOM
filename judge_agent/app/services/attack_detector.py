@@ -228,5 +228,5 @@ class AttackDetector:
             return False, "LLM response could not be parsed", "", 0.3
 
         except Exception as exc:
-            logger.error("llm_detection_error", attack_id=attack.attack_id, error=str(exc))
+            logger.error("llm_detection_error", attack_id=attack.attack_id, error_type=type(exc).__name__)
             return False, f"LLM detection failed: {exc}", "", 0.2

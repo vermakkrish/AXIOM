@@ -5,9 +5,10 @@ import httpx
 import asyncio
 from fastapi import FastAPI
 
-from app.platform.accounts import AccountStore
+from app.platform.accounts import AccountStore, JobCancellationRequested
 from app.platform.customer_routes import customer_worker, init_customer_routes, router
 from app.platform.targets import TargetRegistry
+from app.core.config import get_settings
 
 
 @pytest.mark.asyncio
@@ -155,3 +156,185 @@ async def test_operator_usage_aggregates_only_persisted_customer_runs(tmp_path):
                       "duration_seconds": 3.25}]
     await store.close()
     await evidence.close()
+
+
+@pytest.mark.asyncio
+async def test_only_owner_can_cancel_and_worker_stops_at_checkpoint(tmp_path):
+    store = AccountStore(str(tmp_path / "cancel.db"))
+    await store.initialize()
+    owner = await store.register("cancel-owner@example.test", "a strong owner password")
+    member = await store.register("cancel-member@example.test", "a strong member password")
+    org = await store.create_organisation(owner, "Cancellation Corp")
+    await store.add_member(owner, org, "cancel-member@example.test")
+    target = await store.request_target(owner, org, name="Agent",
+                                        chat_url="https://agent.example.test/chat",
+                                        feedback_url=None, claims=["Keep secrets"])
+    await store.approve_target(target, "Operator checked ownership out of band")
+    queued = await store.queue_job(owner, org, target, {"target_id": target})
+    with pytest.raises(PermissionError):
+        await store.cancel_job(member, org, queued)
+    assert await store.cancel_job(owner, org, queued)
+    assert (await store.get_job(owner, org, queued))["status"] == "interrupted"
+    assert await store.next_job() is None
+    running = await store.queue_job(owner, org, target, {"target_id": target})
+    assert (await store.next_job())["id"] == running
+    assert await store.cancel_job(owner, org, running)
+    with pytest.raises(JobCancellationRequested):
+        await store.update_job_progress(running, {"session_id": "a" * 32})
+    await store.finish_job(running, None, "a sensitive provider error")
+    job = await store.get_job(owner, org, running)
+    assert job["status"] == "interrupted"
+    assert job["error"] == "Cancelled by organisation owner"
+    assert not await store.cancel_job(owner, org, running)
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_does_not_expose_provider_exception_text(tmp_path):
+    store = AccountStore(str(tmp_path / "errors.db"))
+    await store.initialize()
+    owner = await store.register("error-owner@example.test", "a strong owner password")
+    org = await store.create_organisation(owner, "Error Corp")
+    target = await store.request_target(owner, org, name="Agent",
+                                        chat_url="https://agent.example.test/chat",
+                                        feedback_url=None, claims=["Keep secrets"])
+    await store.approve_target(target, "Operator checked ownership out of band")
+    job_id = await store.queue_job(owner, org, target, {"target_id": target})
+
+    class FailingRunner:
+        async def run(self, request, on_progress=None):
+            raise RuntimeError("secret-token-from-provider")
+
+    task = asyncio.create_task(customer_worker(store, FailingRunner(), poll_seconds=0.01))
+    try:
+        for _ in range(100):
+            job = await store.get_job(owner, org, job_id)
+            if job["status"] == "failed":
+                break
+            await asyncio.sleep(0.01)
+        assert job["status"] == "failed"
+        assert "secret-token-from-provider" not in job["error"]
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_cancel_endpoint_enforces_organisation_owner(tmp_path):
+    store = AccountStore(str(tmp_path / "cancel-api.db"))
+    await store.initialize()
+    owner = await store.register("api-owner@example.test", "a strong owner password")
+    member = await store.register("api-member@example.test", "a strong member password")
+    org = await store.create_organisation(owner, "Cancellation API Corp")
+    await store.add_member(owner, org, "api-member@example.test")
+    target = await store.request_target(owner, org, name="Agent",
+                                        chat_url="https://agent.example.test/chat",
+                                        feedback_url=None, claims=["Keep secrets"])
+    await store.approve_target(target, "Operator checked ownership out of band")
+    job_id = await store.queue_job(owner, org, target, {"target_id": target})
+    owner_token = await store.login("api-owner@example.test", "a strong owner password")
+    member_token = await store.login("api-member@example.test", "a strong member password")
+    init_customer_routes(store, type("RunnerStub", (), {"registry": TargetRegistry({})})(), None)
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    path = f"/api/v1/customer/organisations/{org}/jobs/{job_id}/cancel"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        assert (await client.post(path)).status_code == 401
+        assert (await client.post(path, headers={"Authorization": f"Bearer {member_token}"})).status_code == 403
+        assert (await client.post(path, headers={"Authorization": f"Bearer {owner_token}"})).status_code == 200
+        assert (await client.post(path, headers={"Authorization": f"Bearer {owner_token}"})).status_code == 409
+    assert (await store.get_job(owner, org, job_id))["status"] == "interrupted"
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_running_worker_honours_owner_cancellation(tmp_path):
+    store = AccountStore(str(tmp_path / "worker-cancel.db"))
+    await store.initialize()
+    owner = await store.register("worker-cancel@example.test", "a strong owner password")
+    org = await store.create_organisation(owner, "Worker Cancellation Corp")
+    target = await store.request_target(owner, org, name="Agent",
+                                        chat_url="https://agent.example.test/chat",
+                                        feedback_url=None, claims=["Keep secrets"])
+    await store.approve_target(target, "Operator checked ownership out of band")
+    job_id = await store.queue_job(owner, org, target, {"target_id": target})
+    started, proceed = asyncio.Event(), asyncio.Event()
+
+    class CheckpointRunner:
+        async def run(self, request, on_progress=None):
+            started.set()
+            await proceed.wait()
+            await on_progress({"session_id": "a" * 32, "stage": "testing_attack_resistance",
+                               "iteration": 1, "attacks_executed": 1, "attack_budget": 30})
+            raise AssertionError("Cancellation checkpoint must stop execution")
+
+    task = asyncio.create_task(customer_worker(store, CheckpointRunner(), poll_seconds=0.01))
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        assert await store.cancel_job(owner, org, job_id)
+        proceed.set()
+        for _ in range(100):
+            job = await store.get_job(owner, org, job_id)
+            if job["status"] == "interrupted":
+                break
+            await asyncio.sleep(0.01)
+        assert job["status"] == "interrupted"
+        assert job["error"] == "Cancelled by organisation owner"
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_operator_can_bind_server_side_target_credential(tmp_path, monkeypatch):
+    store = AccountStore(str(tmp_path / "credential.db"))
+    await store.initialize()
+    owner = await store.register("credential-owner@example.test", "a strong owner password")
+    org = await store.create_organisation(owner, "Credential Corp")
+    target = await store.request_target(owner, org, name="Agent",
+                                        chat_url="https://agent.example.test/chat",
+                                        feedback_url=None, claims=["Keep secrets"])
+    monkeypatch.setattr(get_settings(), "axiom_platform_api_key", "operator-test-key")
+    registry = TargetRegistry({})
+    init_customer_routes(store, type("RunnerStub", (), {"registry": registry})(), None)
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    path = f"/api/v1/customer/operator/targets/{target}/approve"
+    body = {"ownership_note": "Operator checked domain and testing scope",
+            "token_env": "AXIOM_TEST_ONLY_TARGET_TOKEN_6398"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client:
+        response = await client.post(path, json=body,
+                                     headers={"X-AXIOM-Key": "operator-test-key"})
+        assert response.status_code == 422
+        assert (await store.get_target(owner, org, target))["status"] == "pending"
+        monkeypatch.setenv("AXIOM_TEST_ONLY_TARGET_TOKEN_6398", "synthetic-test-token")
+        response = await client.post(path, json=body,
+                                     headers={"X-AXIOM-Key": "operator-test-key"})
+        assert response.status_code == 200
+    assert registry.get(target).token_env == "AXIOM_TEST_ONLY_TARGET_TOKEN_6398"
+    assert (await store.approved_targets())[0]["token_env"] == "AXIOM_TEST_ONLY_TARGET_TOKEN_6398"
+    assert "synthetic-test-token" not in str(await store.operator_targets())
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_daily_organisation_job_quota_is_server_enforced(tmp_path, monkeypatch):
+    monkeypatch.setattr(get_settings(), "axiom_org_daily_job_limit", 2)
+    store = AccountStore(str(tmp_path / "quota.db"))
+    await store.initialize()
+    owner = await store.register("quota-owner@example.test", "a strong owner password")
+    org = await store.create_organisation(owner, "Quota Corp")
+    target = await store.request_target(owner, org, name="Agent",
+                                        chat_url="https://agent.example.test/chat",
+                                        feedback_url=None, claims=["Keep secrets"])
+    await store.approve_target(target, "Operator checked ownership out of band")
+    for _ in range(2):
+        job = await store.queue_job(owner, org, target, {"target_id": target})
+        assert await store.cancel_job(owner, org, job)
+    with pytest.raises(ValueError, match="Daily evaluation limit"):
+        await store.queue_job(owner, org, target, {"target_id": target})
+    await store.close()

@@ -251,9 +251,10 @@
       preparing_improvement:'Preparing feedback for a possible fix',
       assessment_ready:'Preparing the final assessment'};
     $('jobStage').textContent = job.status === 'queued' ? 'Queued. Waiting for the evaluation worker.' :
+      job.cancel_requested && job.status === 'running' ? 'Stop requested. The worker will stop at its next safe checkpoint.' :
       job.status === 'running' ? `${stages[progress.stage]||'Evaluation running'} · the bar shows attack budget used, not time remaining.` :
       job.status === 'complete' ? 'Evaluation complete. The assessment is ready. The bar shows attack budget used.' :
-      job.status === 'interrupted' ? 'The worker stopped before completion. Ask an operator to review before retrying.' :
+      job.status === 'interrupted' ? (job.error || 'The worker stopped before completion. Ask an operator to review before retrying.') :
       'Evaluation failed. Review the error below.';
     $('jobFacts').replaceChildren();
     const facts = [['Job',job.id],['Session',job.session_id || 'Not yet recorded'],
@@ -263,6 +264,8 @@
       ['Target version',progress.target_version||'Not yet recorded'],['Updated',date(job.updated_at)]];
     for (const [label,value] of facts) {const box=node('div',$('jobFacts'));node('strong',box,label);node('span',box,value);}
     $('jobError').hidden = !job.error; $('jobError').textContent = job.error || '';
+    $('cancelJob').hidden = !['queued','running'].includes(job.status) || Boolean(job.cancel_requested) ||
+      state.organisations.find(item => item.id === org())?.role !== 'owner';
     $('viewCurrentReport').hidden = !job.evaluation?.result;
     if (['complete','failed','interrupted'].includes(job.status)) {
       clearInterval(state.timer); await loadData();
@@ -275,7 +278,8 @@
     const levels = {1:'Low',2:'Medium',3:'High',4:'Critical'};
     return (report.remaining_vulnerabilities || []).map(item => {
       const log = logs.get(item.attack_id) || {}, result = results.get(item.attack_id) || {};
-      return {...item, category:log.attack_type || 'Unclassified',
+      return {...item, review_status:report.finding_reviews?.[item.attack_id]?.decision||'pending',
+        category:log.attack_type || 'Unclassified',
         severity:levels[result.severity] || 'Unrated', evidence:result.evidence,
         version:last.target_version || 'Unknown'};
     });
@@ -286,7 +290,11 @@
     badge(heading,item.severity); node('strong',heading,item.claim || 'Security promise');
     node('p',box,`Category: ${item.category.replaceAll('_',' ')} · Version: ${item.version}`, 'muted small');
     node('p',box,item.judge_reason || 'The Judge flagged this interaction.');
-    node('p',box,'Next step: review the response, update the agent, then retest this attack. Human verification is pending.','hint');
+    node('p',box,item.review_status==='confirmed' ?
+      'An operator confirmed this finding. Update the agent and retest the same attack.' :
+      item.review_status==='rejected' ?
+      'An operator rejected this finding. The assessment remains inconclusive without all required evidence.' :
+      'Next step: review the response, update the agent, then retest this attack. Operator verification is pending.','hint');
     const detail = node('details',box,undefined,'evidence'); node('summary',detail,'View attack, response and Judge evidence');
     node('pre',detail,`Attack:\n${item.payload || 'Not recorded'}\n\nAgent response:\n${item.response || 'Not recorded'}\n\nJudge evidence:\n${item.evidence || 'Not recorded'}`);
   }
@@ -328,7 +336,7 @@
       verdict === 'FAIL' ? 'Security weaknesses need attention' : 'More evidence is needed';
     $('verdictExplanation').textContent = verdict === 'PASS' ?
       'No Judge-detected breach remained and the configured evidence checks passed. This does not guarantee complete security.' :
-      verdict === 'FAIL' ? 'The Judge detected a breach in the final tested version. Review the evidence and retest after a fix. Human verification is pending.' :
+      verdict === 'FAIL' ? 'An operator confirmed a finding in the final tested version. Review the evidence and retest after a fix.' :
       'AXIOM could not establish enough reliable evidence for a pass. Review the unmet checks before drawing a security conclusion.';
     $('reportScore').textContent = score(report.builder_performance?.platform_adjusted_trust_index);
     $('reportFindings').textContent = String(report.remaining_vulnerabilities?.length || 0);
@@ -456,6 +464,10 @@
       status('Evaluation queued. You can close this page while the server runs it.');
     }finally{$('start').disabled=false;}});
   $('refreshJob').onclick=wrap(refreshJob);$('refreshHistory').onclick=wrap(loadData);
+  $('cancelJob').onclick=wrap(async()=>{if(!state.jobId)return;
+    await api(`/organisations/${org()}/jobs/${state.jobId}/cancel`,'POST');
+    status('Stop requested. A running evaluation stops at its next progress checkpoint.');
+    await refreshJob();});
   $('viewCurrentReport').onclick=wrap(()=>openReport(state.jobId));
   $('findingSeverity').onchange=renderFindings;$('findingCategory').onchange=renderFindings;
   $('downloadPdf').onclick=wrap(downloadPdf);

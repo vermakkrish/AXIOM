@@ -11,7 +11,7 @@ Usage::
 
     settings = get_settings()
     print(settings.app.name)
-    print(settings.gemini.api_key)
+    print(settings.gemini.model)
 """
 
 from __future__ import annotations
@@ -185,6 +185,7 @@ class Settings(BaseSettings):
     axiom_judge_benchmark_report: Optional[str] = Field(default=None)
     axiom_semantic_fitness_enabled: bool = Field(default=True)
     axiom_independent_control_scenarios: Optional[str] = Field(default=None)
+    axiom_org_daily_job_limit: int = Field(default=10, ge=1, le=1000)
 
     def model_post_init(self, __context: Any) -> None:
         """Apply convenience env-var overrides onto the nested models."""

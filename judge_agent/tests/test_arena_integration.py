@@ -137,7 +137,7 @@ async def test_arena_records_gateway_failure(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="model unavailable"):
         await runner.run(ArenaRunRequest(context="A banking support assistant"))
     cursor = await store.db.execute("SELECT status,error FROM arena_sessions")
-    assert await cursor.fetchone() == ("failed", "model unavailable")
+    assert await cursor.fetchone() == ("failed", "Arena stopped (RuntimeError)")
     await store.close()
 
 

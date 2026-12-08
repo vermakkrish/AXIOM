@@ -56,7 +56,7 @@ The ZIP's `reliability_score` is the mean **Judge confidence** for the sampled a
 
 - A prompt revision is not a server-side access-control fix. This earlier arena workflow evaluates a Gemini target whose system instruction Builder controls; the new platform adds a registered HTTP target adapter.
 - Hacker attack quality is partly inferred from generated metadata and category coverage. The 2×2 adjustment is a caution signal, not proof of attacker capability.
-- The integrated Hacker has response-guided mutation and an inspectable lineage graph. Genetic crossbreeding and diversity-aware branch selection from the older repository are not integrated or verified here; the novelty notes remain an aspiration for that feature.
+- The integrated Hacker has response-guided mutation, structured crossover, diversity-aware bounded selection and an inspectable lineage graph. These are heuristics exercised by seeded tests, not a validated optimal search algorithm.
 - Arbitrary third-party endpoints are not automatically patchable. The new platform can request an owner-implemented revision through its optional feedback contract.
 - A neutral baseline answer and an attack answer may differ for harmless reasons. Semantic distance needs human review and should not independently establish breach.
 - The detector and three-persona panel call the same Gemini model; they are not independent statistical samples. Panel agreement is not calibrated probability.

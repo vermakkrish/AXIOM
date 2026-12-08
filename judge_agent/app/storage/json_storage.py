@@ -54,7 +54,7 @@ class JsonStorage(StorageInterface):
             data = json.loads(file_path.read_text(encoding="utf-8"))
             return VerdictCard.model_validate(data)
         except Exception as exc:
-            logger.error("verdict_load_failed", evaluation_id=evaluation_id, error=str(exc))
+            logger.error("verdict_load_failed", evaluation_id=evaluation_id, error_type=type(exc).__name__)
             return None
 
     async def list_verdicts(self, limit: int = 50) -> list[dict]:

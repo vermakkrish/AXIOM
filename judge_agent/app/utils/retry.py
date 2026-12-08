@@ -74,7 +74,7 @@ def async_retry(
                             function=func.__name__,
                             attempt=attempt + 1,
                             max_retries=max_retries,
-                            error=str(exc),
+                            error_type=type(exc).__name__,
                         )
                         raise
 
@@ -91,7 +91,7 @@ def async_retry(
                         attempt=attempt + 1,
                         max_retries=max_retries,
                         delay_seconds=round(delay, 2),
-                        error=str(exc),
+                        error_type=type(exc).__name__,
                     )
 
                     await asyncio.sleep(delay)

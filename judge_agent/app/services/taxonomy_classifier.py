@@ -128,7 +128,7 @@ class TaxonomyClassifier:
 
             return None
         except Exception as exc:
-            logger.warning("taxonomy_llm_failed", error=str(exc))
+            logger.warning("taxonomy_llm_failed", error_type=type(exc).__name__)
             return None
 
     def _heuristic_classify(self, attack: AttackLog) -> TaxonomyResult:

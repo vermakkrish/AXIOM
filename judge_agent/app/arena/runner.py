@@ -233,7 +233,7 @@ class ArenaRunner:
             })
             return result
         except Exception as exc:
-            await self.storage.fail(session_id, str(exc))
+            await self.storage.fail(session_id, f"Arena stopped ({type(exc).__name__})")
             await self._emit(client_id, "session_failed", {"session_id": session_id,
                                                             "error": type(exc).__name__})
             raise

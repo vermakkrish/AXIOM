@@ -113,7 +113,7 @@ class SqliteStorage(StorageInterface):
             data = json.loads(row[0])
             return VerdictCard.model_validate(data)
         except Exception as exc:
-            logger.error("verdict_deserialize_failed", evaluation_id=evaluation_id, error=str(exc))
+            logger.error("verdict_deserialize_failed", evaluation_id=evaluation_id, error_type=type(exc).__name__)
             return None
 
     async def list_verdicts(self, limit: int = 50) -> list[dict]:

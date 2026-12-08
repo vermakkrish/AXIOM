@@ -104,7 +104,7 @@ async def run_evaluation(request: JudgeRunRequest, _operator=Depends(require_ope
         return JudgeRunResponse(verdict=verdict)
 
     except Exception as exc:
-        logger.error("evaluation_failed", error=str(exc))
+        logger.error("evaluation_failed", error_type=type(exc).__name__)
         raise HTTPException(
             status_code=502,
             detail="Evaluation failed; inspect server logs",
@@ -196,7 +196,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str) -> None:
         while True:
             # Keep connection alive; receive any client messages
             data = await websocket.receive_text()
-            logger.debug("ws_received", client_id=client_id, data=data[:100])
+            logger.debug("ws_received", client_id=client_id, message_length=len(data))
     except WebSocketDisconnect:
         _ws_manager.disconnect(client_id)
     except Exception:

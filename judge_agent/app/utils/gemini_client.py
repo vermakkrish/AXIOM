@@ -234,7 +234,7 @@ class GeminiClient:
                 logger.warning(
                     "gemini_structured_fallback",
                     trace_id=trace_id,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
                 )
 
         # Fallback: raw generation + manual parsing
@@ -248,7 +248,7 @@ class GeminiClient:
                 logger.warning(
                     "gemini_json_validation_failed",
                     trace_id=trace_id,
-                    raw_snippet=raw[:200],
+                    response_length=len(raw),
                 )
                 return data
 

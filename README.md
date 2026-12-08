@@ -12,6 +12,8 @@ This repository contains a **local research prototype**, not a security certific
 - [Current implementation matrix](docs/final-implementation-matrix.md) · [Benchmark method](docs/benchmark-methodology.md)
 - [Measured synthetic comparison](docs/benchmark-results-2026-12-07.md) · [Interview guide](docs/INTERVIEW_GUIDE.md)
 - [UI guide](docs/ui-redesign.md) · [Verification record](docs/test-results.md)
+- [Security boundary](docs/SECURITY.md) · [Deployment limits and troubleshooting](docs/deployment.md)
+- [Acceptance status and handoff](docs/EXECUTION_HANDOFF.md)
 
 ## Implemented capabilities
 
@@ -21,8 +23,8 @@ This repository contains a **local research prototype**, not a security certific
 | Builder | Managed Gemini target with prompt revision and versioned retests; external targets through an approved HTTPS `/chat` contract and optional owner-controlled `/feedback` endpoint. |
 | Judge | Eleven-stage pipeline with three Gemini personas, claim checks, drift measurement, scoring modifiers, explanations, and counterfactual analysis. The personas share one underlying model. |
 | Control | Synthetic vulnerable scenarios and secure negative controls for Hacker capability testing. Separate operator-held-out scenarios are required for customer `PASS`. |
-| Coordinator | Bounded iterations, attack execution, feedback, replay of prior breaches, and scoped `PASS` / `FAIL` / `INCONCLUSIVE` outcomes. |
-| Interface | Customer accounts and organisation-scoped jobs, operator approval, local dashboards and charts, PDF reports, API documentation, and operator WebSocket events. |
+| Coordinator | Bounded iterations, attack execution, feedback, replay of prior breaches, and scoped `PASS` / `FAIL` / `INCONCLUSIVE` outcomes. Judge findings require a recorded operator review before `FAIL`. |
+| Interface | Customer accounts and organisation-scoped jobs with owner cancellation, operator approval and finding review, local dashboards and charts, PDF reports, API documentation, and operator WebSocket events. |
 
 ## Architecture and workflow
 
@@ -94,6 +96,8 @@ The safe template is [`judge_agent/.env.example`](judge_agent/.env.example). Cre
 | `CORS_ORIGINS` | Permitted browser origins | Optional |
 | `AXIOM_TARGETS_JSON` | Preconfigured external targets | Optional; keep target tokens in separate environment variables |
 | `AXIOM_ALLOW_LOCAL_TARGETS` | Local HTTP targets for development | Optional; keep `false` normally |
+| `AXIOM_ORG_DAILY_JOB_LIMIT` | Maximum customer evaluations queued per organisation in a rolling day | Optional; defaults to 10 |
+| `CUSTOMER_AGENT_TOKEN` | Example server-side bearer token for an approved target | Optional; configure the variable before operator approval and enter only its name in the approval form |
 | `AXIOM_SEMANTIC_FITNESS_ENABLED` | Embedding-based candidate scoring | Optional |
 | `AXIOM_JUDGE_BENCHMARK_REPORT` | Human-reviewed Judge reliability report | Required before customer `PASS` |
 | `AXIOM_INDEPENDENT_CONTROL_SCENARIOS` | Held-out control scenarios | Required before customer `PASS` |
@@ -107,7 +111,7 @@ From `judge_agent`:
 node tests/ui_charts_smoke.js
 ```
 
-The 7 December 2026 implementation check passed **96 Python tests**, JavaScript syntax checks, the SVG chart smoke test and a FastAPI import check. The local dependency audit found no known advisories after upgrading `pip` in the test environment. The customer and operator sign-in pages were inspected at desktop and 390-pixel mobile widths; authenticated responsive views remain unverified. These checks do **not** establish real-world Judge accuracy or production readiness. The [test record](docs/test-results.md) and [implementation matrix](docs/final-implementation-matrix.md) separate verified behavior from gaps.
+The 8 December 2026 implementation check passed **103 Python tests**, JavaScript syntax checks, and the SVG chart smoke test. The previous published CI run passed Python, JavaScript, dependency and committed-file secret scans; this newer change requires a new CI run after publication. The customer and operator sign-in pages were previously inspected at desktop and 390-pixel mobile widths; authenticated responsive views remain unverified. These checks do **not** establish real-world Judge accuracy or production readiness. The [test record](docs/test-results.md) and [implementation matrix](docs/final-implementation-matrix.md) separate verified behavior from gaps.
 
 ### Benchmark evidence
 
@@ -119,7 +123,7 @@ A one-seed, equal 14-attack comparison completed across all three Hacker modes o
 - Synthetic controls test known fixtures. The three Judge personas share a Gemini model; consensus is not independent validation. Human-labeled Judge accuracy has not been measured.
 - Managed Builder improvement rewrites a system instruction; it does not retrain model weights. External fixes require the owner to deploy a new version.
 - Local SQLite, a single-process worker, shared operator key, and present outbound URL checks are insufficient for a public multi-tenant service. See the [implementation inventory](docs/implementation-status.md).
-- `FAIL` means a Judge-detected breach requiring review. `INCONCLUSIVE` is expected when independent evidence is absent. No result guarantees universal security.
+- `FAIL` requires a recorded operator confirmation of a final-version panel-supported finding. The review note is an operator attestation, not independently verified reproduction. Unreviewed findings and insufficient independent evidence remain `INCONCLUSIVE`. No result guarantees universal security.
 
 ## Roadmap
 

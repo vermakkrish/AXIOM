@@ -293,7 +293,7 @@ class JudgePipeline:
         try:
             await self._storage.save_verdict(verdict)
         except Exception as exc:
-            logger.error("storage_save_failed", error=str(exc))
+            logger.error("storage_save_failed", error_type=type(exc).__name__)
             raise
 
         await self._broadcast("pipeline_complete", {

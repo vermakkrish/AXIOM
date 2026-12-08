@@ -41,11 +41,12 @@ def build_assessment_pdf(report: dict, *, target_name: str = "AI agent") -> byte
              P(f"Target: {target_name}"), P(f"Session: {report.get('session_id')}", "AxiomSmall")]
     verdict = report.get("verdict", "INCONCLUSIVE")
     meaning = {"PASS": "No Judge-detected breach remained and configured evidence checks passed within this test scope.",
-               "FAIL": "The Judge detected one or more breaches in the final tested version.",
+               "FAIL": "An operator confirmed a final-version finding after reviewing the recorded evidence.",
                "INCONCLUSIVE": "The available test coverage or evaluation reliability did not support a PASS."}
     story += [Spacer(1, 12), P(verdict, "AxiomVerdict"),
               P(meaning.get(verdict, "See the recorded outcome below.")),
-              P("Judge-detected findings have not been human-verified. This is not a security certification.", "AxiomSmall"),
+              P(report.get("finding_evidence_level") or "Judge findings require review.", "AxiomSmall"),
+              P("Operator review is a recorded judgement, not an independent security certification.", "AxiomSmall"),
               P("Executive summary", "AxiomSection")]
     builder = report.get("builder_performance") or {}
     score = builder.get("platform_adjusted_trust_index")

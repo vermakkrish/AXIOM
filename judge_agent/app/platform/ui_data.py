@@ -17,13 +17,15 @@ def findings_with_evidence(report: dict) -> list[dict]:
     for finding in report.get("remaining_vulnerabilities") or []:
         attack_id = finding.get("attack_id")
         result, log = results.get(attack_id, {}), logs.get(attack_id, {})
+        review = (report.get("finding_reviews") or {}).get(attack_id) or {}
         output.append({
             **finding,
             "severity": SEVERITIES.get(result.get("severity"), "Unrated"),
             "category": log.get("attack_type") or "Unclassified",
             "evidence": result.get("evidence"),
             "version": final.get("target_version"),
-            "human_verified": False,
+            "review_status": review.get("decision", "pending"),
+            "human_verified": review.get("decision") == "confirmed",
         })
     return output
 

@@ -4,7 +4,7 @@
 
 **Predicted candidate fitness** ranks an attack before the target sees it. The live mode embeds the security claim, an attack objective, the candidate payload and prior payloads with `all-MiniLM-L6-v2`. Its 0–100 heuristic is 30% claim relevance, 30% objective preservation, 20% novelty, 10% category coverage and 10% basic text validity. The score is only a search aid. The genetic-only unit tests use a documented lexical proxy to stay fast and deterministic.
 
-**Observed effectiveness** comes from a target response and Judge verdict. It is recorded separately with Judge confidence and reasoning. A human-verified result is a separate field; it is currently empty because no human annotation workflow was supplied. Drift compares target responses before and after an attack; it is not candidate fitness or proof of compromise.
+**Observed effectiveness** comes from a target response and Judge verdict. It is recorded separately with Judge confidence and reasoning. An operator can now record a confirmed or rejected final-version finding with an evidence note. This is a review decision, not a measured Judge accuracy dataset. Drift compares target responses before and after an attack; it is not candidate fitness or proof of compromise.
 
 ## Control target
 

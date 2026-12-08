@@ -94,7 +94,7 @@ class PanelEngine:
             )
 
         except Exception as exc:
-            logger.error("judge_failed", role=role, error=str(exc))
+            logger.error("judge_failed", role=role, error_type=type(exc).__name__)
             return None
 
     def _aggregate_verdicts(

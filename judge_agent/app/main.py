@@ -76,7 +76,7 @@ async def lifespan(app: FastAPI):
     await accounts.initialize()
     for item in await accounts.approved_targets():
         platform_runner.registry.register(TargetRegistration(
-            item["id"], item["chat_url"], item["feedback_url"]))
+            item["id"], item["chat_url"], item["feedback_url"], item["token_env"]))
 
     # ─── Wire up API routes ──────────────────────────────────────
     init_routes(pipeline, storage, ws_manager, gemini_client)

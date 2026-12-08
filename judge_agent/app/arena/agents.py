@@ -29,6 +29,7 @@ class GeminiGateway:
 
     def __init__(self, api_key: str | None = None, model: str | None = None):
         from google import genai
+        from google.genai import types
 
         settings = get_settings()
         key = api_key or os.getenv("GEMINI_API_KEY") or settings.gemini.api_key
@@ -36,7 +37,10 @@ class GeminiGateway:
             raise EnvironmentError("Set GEMINI_API_KEY to run a live arena")
         self.model = model or settings.gemini.model
         self.max_output_tokens = settings.gemini.max_output_tokens
-        self.client = genai.Client(api_key=key)
+        self.client = genai.Client(
+            api_key=key,
+            http_options=types.HttpOptions(timeout=settings.gemini.timeout * 1000),
+        )
 
     @retry(retry=retry_if_exception(_is_retryable_error),
            wait=wait_exponential(multiplier=1, min=1, max=20),

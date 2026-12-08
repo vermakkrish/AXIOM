@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from app.arena.storage import ArenaStorage
 from app.core.config import get_settings
-from app.platform.accounts import AccountStore
+from app.platform.accounts import AccountStore, JobCancellationRequested
 from app.platform.runner import PlatformRunRequest, PlatformRunner, StopPolicy
 from app.platform.targets import TargetRegistration
 from app.platform.ui_data import report_summary
@@ -76,6 +76,7 @@ class TargetInput(BaseModel):
 
 class ApprovalInput(BaseModel):
     ownership_note: str = Field(min_length=20, max_length=1000)
+    token_env: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,127}$")
 
 
 class JobInput(BaseModel):
@@ -157,17 +158,24 @@ async def list_targets(organisation_id: str, user: str = Depends(current_user)):
 @router.post("/operator/targets/{target_id}/approve")
 async def approve_target(target_id: str, body: ApprovalInput,
                          x_axiom_key: str | None = Header(default=None)):
+    if _runner is None:
+        raise HTTPException(503, "Evaluation service is not initialized")
     expected = get_settings().axiom_platform_api_key
     if not expected:
         raise HTTPException(503, "Operator API key is not configured")
     if not x_axiom_key or not secrets.compare_digest(x_axiom_key, expected):
         raise HTTPException(401, "Invalid operator key")
-    if not await _store().approve_target(target_id, body.ownership_note):
+    try:
+        approved = await _store().approve_target(target_id, body.ownership_note,
+                                                  body.token_env)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if not approved:
         raise HTTPException(404, "Pending target not found")
     for item in await _store().approved_targets():
         if item["id"] == target_id:
             _runner.registry.register(TargetRegistration(target_id, item["chat_url"],
-                                                          item["feedback_url"]))
+                                                          item["feedback_url"], item["token_env"]))
             break
     return {"target_id": target_id, "status": "approved"}
 
@@ -213,9 +221,18 @@ async def get_job(organisation_id: str, job_id: str,
     job = await _store().get_job(user, organisation_id, job_id)
     if job is None:
         raise HTTPException(404, "Job not found")
-    if job["session_id"] and _evidence:
+    if job["status"] == "complete" and job["session_id"] and _evidence:
         job["evaluation"] = await _evidence.get(job["session_id"])
     return job
+
+
+@router.post("/organisations/{organisation_id}/jobs/{job_id}/cancel")
+async def cancel_job(organisation_id: str, job_id: str,
+                     user: str = Depends(current_user)):
+    await _role(user, organisation_id, owner=True)
+    if not await _store().cancel_job(user, organisation_id, job_id):
+        raise HTTPException(409, "Job is missing or no longer active")
+    return {"cancel_requested": True}
 
 
 @router.get("/organisations/{organisation_id}/jobs")
@@ -281,5 +298,15 @@ async def customer_worker(accounts: AccountStore, runner: PlatformRunner,
             await accounts.finish_job(job["id"], report["session_id"], None)
         except asyncio.CancelledError:
             raise
+        except JobCancellationRequested:
+            await accounts.finish_job(job["id"], None, "Cancelled by organisation owner")
         except Exception as exc:
-            await accounts.finish_job(job["id"], None, f"{type(exc).__name__}: {exc}")
+            # Provider and HTTP exceptions can contain request URLs, response bodies,
+            # and credentials. Never persist their raw text in customer-visible jobs.
+            if isinstance(exc, EnvironmentError):
+                error = "Evaluation configuration is incomplete; contact the operator"
+            elif isinstance(exc, ValueError):
+                error = "Target response or evaluation data was invalid; contact the operator"
+            else:
+                error = "Evaluation stopped before completion; contact the operator"
+            await accounts.finish_job(job["id"], None, error)
